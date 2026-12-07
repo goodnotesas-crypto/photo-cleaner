@@ -5,10 +5,14 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -18,16 +22,23 @@ jobs:
         run: |
           xcodebuild -version
           sw_vers
+          swift --version
 
       - name: Install XcodeGen
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: |
+          set -o pipefail
+          xcodegen generate 2>&1 | tee generate.log
+
+      - name: Show generate errors
+        if: failure()
+        run: grep -n -i "error" generate.log | head -40 || echo "no matching lines"
 
       - name: Build unsigned app
         run: |
-          set -e
+          set -o pipefail
           xcodebuild \
             -project PhotoCleaner.xcodeproj \
             -target PhotoCleaner \
@@ -38,13 +49,21 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee build.log
+
+      - name: Show build errors
+        if: failure()
+        run: grep -n -i "error:" build.log | head -40 || echo "no matching lines"
 
       - name: Package into IPA
         run: |
           set -e
           APP="build/Release-iphoneos/PhotoCleaner.app"
-          test -d "$APP" || { echo "build output not found"; ls -R build | head -50; exit 1; }
+          if [ ! -d "$APP" ]; then
+            echo "::error::build output not found at $APP"
+            find build -maxdepth 4 -name "*.app" -print 2>/dev/null | head -10
+            exit 1
+          fi
           rm -rf build/Payload
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
