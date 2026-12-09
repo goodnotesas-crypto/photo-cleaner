@@ -44,10 +44,14 @@ struct FreeBrowseView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                DirectMarkBar(model: model, count: markedCount, scope: model.order) {
-                    showReview = true
+                if markedCount > 0 {
+                    DirectMarkBar(model: model, count: markedCount, scope: model.order) {
+                        showReview = true
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .animation(.easeOut(duration: 0.22), value: markedCount > 0)
             .navigationTitle("自由瀏覽")
             .sheet(isPresented: $showReview) {
                 NavigationStack {
@@ -272,10 +276,14 @@ struct YearDetailView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            DirectMarkBar(model: model, count: markedCount, scope: yearIDs) {
-                showReview = true
+            if markedCount > 0 {
+                DirectMarkBar(model: model, count: markedCount, scope: yearIDs) {
+                    showReview = true
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.easeOut(duration: 0.22), value: markedCount > 0)
         .sheet(isPresented: $showReview) {
             NavigationStack {
                 ReviewView(model: model)

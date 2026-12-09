@@ -428,14 +428,20 @@ struct PhotoPagerView: View {
                 .onEnded { value in
                     if scale > 1.01 {
                         baseOffset = offset
-                    } else {
-                        let dx = value.translation.width
-                        withAnimation(.easeOut(duration: 0.2)) { dragX = 0 }
-                        if dx < -60 {
-                            goNext()
-                        } else if dx > 60 {
-                            goPrev()
-                        }
+                        return
+                    }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    withAnimation(.easeOut(duration: 0.2)) { dragX = 0 }
+
+                    if dy > 90 && dy > abs(dx) * 1.5 {
+                        markAndAdvance()
+                        return
+                    }
+                    if dx > 60 {
+                        goNext()
+                    } else if dx < -60 {
+                        goPrev()
                     }
                 }
         )
@@ -503,7 +509,7 @@ struct PhotoPagerView: View {
                         .foregroundStyle(.white.opacity(0.85))
                 }
 
-                Text(isVideo ? "點畫面播放／暫停 · 左右滑切換" : "雙指放大 · 雙擊縮放 · 左右滑切換")
+                Text(isVideo ? "點畫面播放／暫停 · 右滑下一張 · 左滑上一張 · 下滑加入待刪" : "下滑加入待刪並看下一張 · 右滑下一張 · 左滑上一張")
                     .font(.caption2)
                     .foregroundStyle(Theme.sub)
 
@@ -543,6 +549,23 @@ struct PhotoPagerView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 hint = nil
             }
+        }
+    }
+
+    /// 向下滑：把目前這張加入待刪，然後自動滑到下一張
+    private func markAndAdvance() {
+        guard let id = currentID else { return }
+        if !box.isOn(id, model: model) {
+            _ = box.toggle(id, model: model)
+        }
+        if box.direct {
+            model.persistMarks()
+        }
+        if index < ids.count - 1 {
+            goNext()
+        } else {
+            hint = "已到最後一張"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { self.hint = nil }
         }
     }
 
