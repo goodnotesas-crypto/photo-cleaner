@@ -30,7 +30,7 @@ struct ContentView: View {
             HomeView(model: model)
                 .tabItem { Label("智能整理", systemImage: "sparkles") }
 
-            BrowserView(model: model, ids: model.order, title: "自由瀏覽")
+            FreeBrowseView(model: model)
                 .tabItem { Label("自由瀏覽", systemImage: "photo.on.rectangle") }
 
             ArchiveView(model: model)

@@ -336,7 +336,7 @@ struct GroupPickView: View {
             set: { if !$0 { previewID = nil } }
         )) {
             if let id = previewID {
-                PhotoPreviewView(model: model, id: id, selected: $selected)
+                PhotoPagerView(model: model, ids: group.ids, startID: id, selected: $selected)
             }
         }
     }

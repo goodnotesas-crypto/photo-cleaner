@@ -1,6 +1,7 @@
 import SwiftUI
 import Photos
 import UIKit
+import AVFoundation
 
 enum PhotoQuality {
     case thumb
@@ -108,119 +109,319 @@ struct EmptyHint: View {
     }
 }
 
-struct PhotoPreviewView: View {
-    @ObservedObject var model: AppModel
+
+final class PlayerUIView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
+struct VideoSurface: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerUIView {
+        let view = PlayerUIView()
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = .resizeAspect
+        view.backgroundColor = .black
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerUIView, context: Context) {
+        if uiView.playerLayer.player !== player {
+            uiView.playerLayer.player = player
+        }
+    }
+}
+
+struct VideoPageView: View {
     let id: String
+
+    @State private var player: AVPlayer?
+    @State private var isPlaying = false
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            Color.black
+
+            if let player = player {
+                VideoSurface(player: player)
+                if !isPlaying {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 64))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .shadow(radius: 6)
+                }
+            } else if failed {
+                VStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text("此影片無法載入（可能在 iCloud 或格式不支援）")
+                        .font(.caption)
+                }
+                .foregroundStyle(Theme.sub)
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard let player = player else { return }
+            if isPlaying {
+                player.pause()
+                isPlaying = false
+            } else {
+                player.play()
+                isPlaying = true
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: id) { _ in
+            player?.pause()
+            player = nil
+            isPlaying = false
+            failed = false
+            load()
+        }
+        .onDisappear {
+            player?.pause()
+        }
+    }
+
+    private func load() {
+        guard player == nil, let asset = Library.shared.asset(for: id) else { return }
+        let options = PHVideoRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .automatic
+
+        PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
+            DispatchQueue.main.async {
+                if let urlAsset = avAsset as? AVURLAsset {
+                    let newPlayer = AVPlayer(url: urlAsset.url)
+                    self.player = newPlayer
+                    newPlayer.play()
+                    self.isPlaying = true
+                } else {
+                    self.failed = true
+                }
+            }
+        }
+    }
+}
+
+struct PhotoPagerView: View {
+    @ObservedObject var model: AppModel
+    let ids: [String]
+    let startID: String
     @Binding var selected: Set<String>
+    var markDirectly: Bool = false
 
     @Environment(\.dismiss) var dismiss
 
+    @State private var index = 0
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var baseOffset: CGSize = .zero
+    @State private var dragX: CGFloat = 0
 
-    private var marked: Bool {
-        selected.contains(id)
+    private var currentID: String? { ids[safe: index] }
+
+    private var isVideo: Bool {
+        guard let id = currentID else { return false }
+        return model.items[id]?.isVideo == true
     }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            AsyncPhoto(id: id, size: 1600, fill: false, quality: .preview)
-                .scaleEffect(scale)
-                .offset(offset)
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { value in
-                            let candidate = baseScale * value
-                            scale = min(max(candidate, 1), 6)
-                        }
-                        .onEnded { _ in
-                            baseScale = scale
-                            if scale <= 1.02 {
-                                withAnimation(.easeOut(duration: 0.15)) {
+            if let id = currentID {
+                if isVideo {
+                    VideoPageView(id: id)
+                        .offset(x: dragX)
+                } else {
+                    AsyncPhoto(id: id, size: 1600, fill: false, quality: .preview)
+                        .scaleEffect(scale)
+                        .offset(x: offset.width + dragX, y: offset.height)
+                        .simultaneousGesture(
+                            MagnificationGesture()
+                                .onChanged { value in
+                                    scale = min(max(baseScale * value, 1), 6)
+                                }
+                                .onEnded { _ in
+                                    baseScale = scale
+                                    if scale <= 1.02 {
+                                        withAnimation(.easeOut(duration: 0.15)) {
+                                            scale = 1
+                                            baseScale = 1
+                                            offset = .zero
+                                            baseOffset = .zero
+                                        }
+                                    }
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                if scale > 1 {
                                     scale = 1
                                     baseScale = 1
                                     offset = .zero
                                     baseOffset = .zero
+                                } else {
+                                    scale = 2.6
+                                    baseScale = 2.6
                                 }
                             }
                         }
-                )
-                .simultaneousGesture(
-                    DragGesture()
-                        .onChanged { value in
-                            guard scale > 1.02 else { return }
-                            offset = CGSize(
-                                width: baseOffset.width + value.translation.width,
-                                height: baseOffset.height + value.translation.height
-                            )
-                        }
-                        .onEnded { _ in
-                            baseOffset = offset
-                        }
-                )
-                .onTapGesture(count: 2) {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        if scale > 1 {
-                            scale = 1
-                            baseScale = 1
-                            offset = .zero
-                            baseOffset = .zero
-                        } else {
-                            scale = 2.6
-                            baseScale = 2.6
-                        }
-                    }
                 }
+            }
 
-            VStack {
-                HStack {
-                    Spacer()
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.callout.bold())
-                            .foregroundStyle(.white)
-                            .padding(10)
-                            .background(Color.black.opacity(0.55))
-                            .clipShape(Circle())
+            overlay
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 15)
+                .onChanged { value in
+                    if scale > 1.01 {
+                        offset = CGSize(
+                            width: baseOffset.width + value.translation.width,
+                            height: baseOffset.height + value.translation.height
+                        )
+                    } else {
+                        dragX = value.translation.width
                     }
                 }
-                .padding(14)
+                .onEnded { value in
+                    if scale > 1.01 {
+                        baseOffset = offset
+                    } else {
+                        let dx = value.translation.width
+                        withAnimation(.easeOut(duration: 0.2)) { dragX = 0 }
+                        if dx < -60 {
+                            goNext()
+                        } else if dx > 60 {
+                            goPrev()
+                        }
+                    }
+                }
+        )
+        .onAppear {
+            if let start = ids.firstIndex(of: startID) {
+                index = start
+            }
+        }
+    }
+
+    private var overlay: some View {
+        VStack {
+            HStack(spacing: 10) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.callout.bold())
+                        .foregroundStyle(.white)
+                        .padding(10)
+                        .background(Color.black.opacity(0.55))
+                        .clipShape(Circle())
+                }
 
                 Spacer()
 
-                VStack(spacing: 10) {
-                    if let item = model.items[id] {
-                        Text(dateText(item.creation))
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                    Button {
-                        if selected.contains(id) {
-                            selected.remove(id)
-                        } else {
-                            selected.insert(id)
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: marked ? "checkmark.circle.fill" : "circle")
-                            Text(marked ? "已勾選，點一下取消" : "勾選加入待刪")
-                        }
-                        .font(.callout.bold())
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
-                        .background(marked ? Theme.danger : Theme.accent)
-                        .foregroundStyle(.white)
-                        .clipShape(Capsule())
-                    }
+                Text("\(min(index + 1, ids.count)) / \(ids.count)")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.5))
+                    .clipShape(Capsule())
+
+                Spacer()
+
+                Button {
+                    toggleSelection()
+                } label: {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? Theme.danger : .white)
+                        .padding(8)
+                        .background(Color.black.opacity(0.55))
+                        .clipShape(Circle())
                 }
-                .padding(.bottom, 26)
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+
+            Spacer()
+
+            VStack(spacing: 8) {
+                if let id = currentID, let item = model.items[id] {
+                    Text(dateText(item.creation) + " · " + byteText(item.fileSize))
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+
+                Text(isVideo ? "點畫面播放／暫停 · 左右滑切換" : "雙指放大 · 雙擊縮放 · 左右滑切換")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.sub)
+
+                Button {
+                    toggleSelection()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        Text(isSelected ? "已勾選，點一下取消" : "勾選加入待刪")
+                    }
+                    .font(.callout.bold())
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(isSelected ? Theme.danger : Theme.accent)
+                    .foregroundStyle(.white)
+                    .clipShape(Capsule())
+                }
+            }
+            .padding(.bottom, 24)
         }
+    }
+
+    private var isSelected: Bool {
+        guard let id = currentID else { return false }
+        if markDirectly {
+            return model.items[id]?.mark == .marked
+        }
+        return selected.contains(id)
+    }
+
+    private func toggleSelection() {
+        guard let id = currentID else { return }
+        if markDirectly {
+            let marked = model.items[id]?.mark == .marked
+            model.mark(id, marked ? .none : .marked)
+            return
+        }
+        if selected.contains(id) {
+            selected.remove(id)
+        } else {
+            selected.insert(id)
+        }
+    }
+
+    private func goNext() {
+        guard index < ids.count - 1 else { return }
+        resetZoom()
+        index += 1
+    }
+
+    private func goPrev() {
+        guard index > 0 else { return }
+        resetZoom()
+        index -= 1
+    }
+
+    private func resetZoom() {
+        scale = 1
+        baseScale = 1
+        offset = .zero
+        baseOffset = .zero
     }
 }

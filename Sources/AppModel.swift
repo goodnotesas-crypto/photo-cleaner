@@ -7,6 +7,7 @@ final class AppModel: ObservableObject {
     @Published var items: [String: PhotoItem] = [:]
     @Published var order: [String] = []
     @Published var groups: [PhotoGroup] = []
+    @Published var suggestedIDs: Set<String> = []
     @Published var albums: [PHAssetCollection] = []
     @Published var albumCounts: [String: Int] = [:]
 
@@ -243,6 +244,43 @@ final class AppModel: ObservableObject {
         }
 
         groups = list
+
+        var suggest = Set<String>()
+        for group in list where canSuggest(group) {
+            if let keep = group.keepID {
+                suggest.formUnion(group.ids.filter { $0 != keep })
+            } else {
+                suggest.formUnion(group.ids)
+            }
+        }
+        suggestedIDs = suggest
+    }
+
+    // MARK: 年份
+
+    var years: [Int] {
+        var set = Set<Int>()
+        let calendar = Calendar.current
+        for item in items.values {
+            set.insert(calendar.component(.year, from: item.creation))
+        }
+        return set.sorted(by: >)
+    }
+
+    func ids(inYear year: Int) -> [String] {
+        let calendar = Calendar.current
+        return order.filter {
+            guard let item = items[$0] else { return false }
+            return calendar.component(.year, from: item.creation) == year
+        }
+    }
+
+    func bytes(ids: [String]) -> Int {
+        ids.reduce(0) { $0 + (items[$1]?.fileSize ?? 0) }
+    }
+
+    func suggestCount(ids: [String]) -> Int {
+        ids.reduce(0) { $0 + (suggestedIDs.contains($1) ? 1 : 0) }
     }
 
     func best(among ids: [String]) -> String? {
