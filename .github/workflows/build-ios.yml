@@ -11,7 +11,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 40
 
     steps:
@@ -86,4 +86,5 @@ jobs:
           name: PhotoCleaner-unsigned-ipa
           path: build/PhotoCleaner-unsigned.ipa
           retention-days: 30
+
 
