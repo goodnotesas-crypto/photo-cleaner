@@ -130,7 +130,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本").foregroundStyle(Theme.sub)
                         Spacer()
-                        Text("build v19").foregroundStyle(.white)
+                        Text("build v20").foregroundStyle(.white)
                     }
                     .listRowBackground(Theme.card)
                     HStack {

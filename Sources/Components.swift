@@ -353,9 +353,6 @@ struct PhotoPagerView: View {
     }
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var baseOffset: CGSize = .zero
-    @State private var dragX: CGFloat = 0
     @State private var hint: String?
 
     private var currentID: String? { ids[safe: index] }
@@ -369,85 +366,73 @@ struct PhotoPagerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if let id = currentID {
-                if isVideo {
-                    VideoPageView(id: id)
-                        .offset(x: dragX)
-                } else {
-                    AsyncPhoto(id: id, size: 1600, fill: false, quality: .preview)
-                        .scaleEffect(scale)
-                        .offset(x: offset.width + dragX, y: offset.height)
-                        .simultaneousGesture(
-                            MagnificationGesture()
-                                .onChanged { value in
-                                    scale = min(max(baseScale * value, 1), 6)
-                                }
-                                .onEnded { _ in
-                                    baseScale = scale
-                                    if scale <= 1.02 {
-                                        withAnimation(.easeOut(duration: 0.15)) {
-                                            scale = 1
-                                            baseScale = 1
-                                            offset = .zero
-                                            baseOffset = .zero
-                                        }
-                                    }
-                                }
-                        )
-                        .onTapGesture(count: 2) {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                if scale > 1 {
-                                    scale = 1
-                                    baseScale = 1
-                                    offset = .zero
-                                    baseOffset = .zero
-                                } else {
-                                    scale = 2.6
-                                    baseScale = 2.6
-                                }
-                            }
-                        }
+            TabView(selection: $index) {
+                ForEach(Array(ids.enumerated()), id: \.offset) { pair in
+                    page(pair.element)
+                        .tag(pair.offset)
                 }
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
 
             overlay
         }
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 15)
-                .onChanged { value in
-                    if scale > 1.01 {
-                        offset = CGSize(
-                            width: baseOffset.width + value.translation.width,
-                            height: baseOffset.height + value.translation.height
-                        )
-                    } else {
-                        dragX = value.translation.width
-                    }
-                }
-                .onEnded { value in
-                    if scale > 1.01 {
-                        baseOffset = offset
-                        return
-                    }
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    withAnimation(.easeOut(duration: 0.2)) { dragX = 0 }
-
-                    if dy > 90 && dy > abs(dx) * 1.5 {
-                        markAndAdvance()
-                        return
-                    }
-                    if dx > 60 {
-                        goNext()
-                    } else if dx < -60 {
-                        goPrev()
-                    }
-                }
-        )
+        .onChange(of: index) { _ in
+            resetZoom()
+        }
         .onDisappear {
             if box.direct { model.persistMarks() }
         }
+    }
+
+    @ViewBuilder
+    private func page(_ id: String) -> some View {
+        ZStack {
+            if model.items[id]?.isVideo == true {
+                VideoPageView(id: id)
+            } else {
+                AsyncPhoto(id: id, size: 1600, fill: false, quality: .preview)
+                    .scaleEffect(id == currentID ? scale : 1)
+                    .onTapGesture(count: 2) {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            if scale > 1 {
+                                scale = 1
+                                baseScale = 1
+                            } else {
+                                scale = 2.6
+                                baseScale = 2.6
+                            }
+                        }
+                    }
+                    .simultaneousGesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                scale = min(max(baseScale * value, 1), 6)
+                            }
+                            .onEnded { _ in
+                                baseScale = scale
+                                if scale <= 1.02 {
+                                    withAnimation(.easeOut(duration: 0.15)) {
+                                        scale = 1
+                                        baseScale = 1
+                                    }
+                                }
+                            }
+                    )
+            }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 20)
+                .onEnded { value in
+                    guard scale <= 1.01 else { return }
+                    let dy = value.translation.height
+                    let dx = value.translation.width
+                    if dy > 90 && dy > abs(dx) * 1.5 {
+                        markAndAdvance()
+                    }
+                }
+        )
     }
 
     private var overlay: some View {
@@ -572,19 +557,17 @@ struct PhotoPagerView: View {
     private func goNext() {
         guard index < ids.count - 1 else { return }
         resetZoom()
-        index += 1
+        withAnimation(.easeInOut(duration: 0.22)) { index += 1 }
     }
 
     private func goPrev() {
         guard index > 0 else { return }
         resetZoom()
-        index -= 1
+        withAnimation(.easeInOut(duration: 0.22)) { index -= 1 }
     }
 
     private func resetZoom() {
         scale = 1
         baseScale = 1
-        offset = .zero
-        baseOffset = .zero
     }
 }
