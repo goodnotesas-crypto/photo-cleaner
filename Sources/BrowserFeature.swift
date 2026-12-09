@@ -256,11 +256,13 @@ struct GroupPickView: View {
     let group: PhotoGroup
     @Environment(\.dismiss) var dismiss
 
-    @State private var selected: Set<String> = []
+    @StateObject private var box = SelectionBox(limit: 200)
     @State private var previewID: String?
     @State private var hint: String?
 
-    private let limit = 200
+    private var visibleIDs: [String] {
+        Array(group.ids.prefix(400))
+    }
 
     private var keepID: String? { group.keepID }
 
@@ -274,7 +276,7 @@ struct GroupPickView: View {
                         header
 
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) {
-                            ForEach(Array(group.ids.prefix(400)), id: \.self) { id in
+                            ForEach(visibleIDs, id: \.self) { id in
                                 cell(id)
                             }
                         }
@@ -306,7 +308,7 @@ struct GroupPickView: View {
             set: { if !$0 { previewID = nil } }
         )) {
             if let id = previewID {
-                PhotoPagerView(model: model, ids: group.ids, startID: id, selected: $selected)
+                PhotoPagerView(model: model, ids: visibleIDs, startID: id, box: box)
             }
         }
     }
@@ -318,7 +320,7 @@ struct GroupPickView: View {
                     .font(.headline)
                     .foregroundStyle(.white)
             }
-            Text("\(group.ids.count) 張 · \(byteText(model.bytes(of: group))) · 已選 \(selected.count) 張（上限 \(limit)）")
+            Text("\(group.ids.count) 張 · \(byteText(model.bytes(of: group))) · 已選 \(box.count) 張（上限 \(box.limit)）")
                 .font(.caption)
                 .foregroundStyle(Theme.sub)
             if let hint = hint {
@@ -335,39 +337,39 @@ struct GroupPickView: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Button("清空") {
-                    selected.removeAll()
+                    box.clear()
                     hint = nil
                 }
                 .buttonStyle(MinorButtonStyle())
 
                 Button("全選") {
-                    selectAll()
+                    hint = box.selectAll(visibleIDs)
                 }
                 .buttonStyle(MinorButtonStyle())
 
                 Button("反轉") {
-                    invert()
+                    hint = box.invert(visibleIDs)
                 }
                 .buttonStyle(MinorButtonStyle())
 
                 Spacer()
 
                 Button {
-                    model.markMany(Array(selected))
+                    model.markMany(Array(box.ids))
                     dismiss()
                 } label: {
-                    Text("加入待刪（\(selected.count) 張）")
+                    Text("加入待刪（\(box.count) 張）")
                         .font(.callout.bold())
                         .padding(.horizontal, 16)
                         .padding(.vertical, 11)
-                        .background(selected.isEmpty ? Theme.card : Theme.accent)
+                        .background(box.count == 0 ? Theme.card : Theme.accent)
                         .foregroundStyle(.white)
                         .clipShape(Capsule())
                 }
-                .disabled(selected.isEmpty)
+                .disabled(box.count == 0)
             }
 
-            Text("預設全部不勾；點照片可放大查看，右下角圓圈勾選，一次最多 \(limit) 張")
+            Text("預設全部不勾；點照片可放大並勾選，勾選狀態與網格即時同步，一次最多 \(box.limit) 張")
                 .font(.caption2)
                 .foregroundStyle(Theme.sub)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -377,44 +379,9 @@ struct GroupPickView: View {
         .background(Theme.panel)
     }
 
-    private func selectAll() {
-        let first = Array(group.ids.prefix(limit))
-        selected = Set(first)
-        if group.ids.count > limit {
-            hint = "一次最多 \(limit) 張，已勾選前 \(limit) 張"
-        } else {
-            hint = nil
-        }
-    }
-
-    private func invert() {
-        let complement = group.ids.filter { !selected.contains($0) }
-        if complement.count > limit {
-            selected = Set(complement.prefix(limit))
-            hint = "反轉後超過 \(limit) 張，已改為勾選前 \(limit) 張未選的"
-        } else {
-            selected = Set(complement)
-            hint = nil
-        }
-    }
-
-    private func toggle(_ id: String) {
-        if selected.contains(id) {
-            selected.remove(id)
-            hint = nil
-        } else {
-            if selected.count >= limit {
-                hint = "一次最多 \(limit) 張，請先取消一些或分組處理"
-                return
-            }
-            selected.insert(id)
-            hint = nil
-        }
-    }
-
     private func cell(_ id: String) -> some View {
         let isKeep = keepID == id
-        let isOn = selected.contains(id)
+        let isOn = box.isOn(id, model: model)
         let suggested = model.suggestedIDs.contains(id)
         return ZStack(alignment: .bottomTrailing) {
             Button {
@@ -432,7 +399,7 @@ struct GroupPickView: View {
             .buttonStyle(.plain)
 
             Button {
-                toggle(id)
+                hint = box.toggle(id, model: model)
             } label: {
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 19))

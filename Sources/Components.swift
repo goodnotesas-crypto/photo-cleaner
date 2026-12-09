@@ -208,12 +208,73 @@ struct VideoPageView: View {
     }
 }
 
+final class SelectionBox: ObservableObject {
+    @Published var ids: Set<String> = []
+    var limit: Int
+    var direct: Bool
+
+    init(limit: Int = 200, direct: Bool = false) {
+        self.limit = limit
+        self.direct = direct
+    }
+
+    var count: Int { ids.count }
+
+    func isOn(_ id: String, model: AppModel) -> Bool {
+        if direct {
+            return model.items[id]?.mark == .marked
+        }
+        return ids.contains(id)
+    }
+
+    @discardableResult
+    func toggle(_ id: String, model: AppModel) -> String? {
+        if direct {
+            let marked = model.items[id]?.mark == .marked ?? false
+            model.mark(id, marked ? .none : .marked)
+            objectWillChange.send()
+            return nil
+        }
+        if ids.contains(id) {
+            ids.remove(id)
+            return nil
+        }
+        if ids.count >= limit {
+            return "一次最多 \(limit) 張，請先取消一些或分組處理"
+        }
+        ids.insert(id)
+        return nil
+    }
+
+    func selectAll(_ source: [String]) -> String? {
+        let first = Array(source.prefix(limit))
+        ids = Set(first)
+        if source.count > limit {
+            return "一次最多 \(limit) 張，已勾選前 \(limit) 張"
+        }
+        return nil
+    }
+
+    func invert(_ source: [String]) -> String? {
+        let complement = source.filter { !ids.contains($0) }
+        if complement.count > limit {
+            ids = Set(complement.prefix(limit))
+            return "反轉後超過 \(limit) 張，已改為勾選前 \(limit) 張未選的"
+        }
+        ids = Set(complement)
+        return nil
+    }
+
+    func clear() {
+        ids.removeAll()
+    }
+}
+
 struct PhotoPagerView: View {
     @ObservedObject var model: AppModel
     let ids: [String]
     let startID: String
-    @Binding var selected: Set<String>
-    var markDirectly: Bool = false
+    @ObservedObject var box: SelectionBox
 
     @Environment(\.dismiss) var dismiss
 
@@ -223,6 +284,7 @@ struct PhotoPagerView: View {
     @State private var offset: CGSize = .zero
     @State private var baseOffset: CGSize = .zero
     @State private var dragX: CGFloat = 0
+    @State private var hint: String?
 
     private var currentID: String? { ids[safe: index] }
 
@@ -328,7 +390,7 @@ struct PhotoPagerView: View {
 
                 Spacer()
 
-                Text("\(min(index + 1, ids.count)) / \(ids.count)")
+                Text("\(min(index + 1, max(ids.count, 1))) / \(ids.count)")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(.horizontal, 10)
@@ -355,6 +417,16 @@ struct PhotoPagerView: View {
             Spacer()
 
             VStack(spacing: 8) {
+                if let hint = hint {
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.suggest)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.5))
+                        .clipShape(Capsule())
+                }
+
                 if let id = currentID, let item = model.items[id] {
                     Text(dateText(item.creation) + " · " + byteText(item.fileSize))
                         .font(.caption)
@@ -371,6 +443,10 @@ struct PhotoPagerView: View {
                     HStack(spacing: 6) {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         Text(isSelected ? "已勾選，點一下取消" : "勾選加入待刪")
+                        if !box.direct {
+                            Text("· 已選 \(box.count)")
+                                .font(.caption2)
+                        }
                     }
                     .font(.callout.bold())
                     .padding(.horizontal, 20)
@@ -386,23 +462,17 @@ struct PhotoPagerView: View {
 
     private var isSelected: Bool {
         guard let id = currentID else { return false }
-        if markDirectly {
-            return model.items[id]?.mark == .marked
-        }
-        return selected.contains(id)
+        return box.isOn(id, model: model)
     }
 
     private func toggleSelection() {
         guard let id = currentID else { return }
-        if markDirectly {
-            let marked = model.items[id]?.mark == .marked
-            model.mark(id, marked ? .none : .marked)
-            return
-        }
-        if selected.contains(id) {
-            selected.remove(id)
-        } else {
-            selected.insert(id)
+        let message = box.toggle(id, model: model)
+        hint = message
+        if message == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                hint = nil
+            }
         }
     }
 

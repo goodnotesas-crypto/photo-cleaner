@@ -23,7 +23,7 @@ struct FreeBrowseView: View {
     @State private var mode: BrowseMode = .all
     @State private var visibleCount = 300
     @State private var preview: PreviewTarget?
-    @State private var dummy: Set<String> = []
+    @StateObject private var box = SelectionBox(direct: true)
 
     private let gridColumns = [
         GridItem(.flexible(), spacing: 3),
@@ -45,7 +45,7 @@ struct FreeBrowseView: View {
             .navigationTitle("自由瀏覽")
         }
         .fullScreenCover(item: $preview) { target in
-            PhotoPagerView(model: model, ids: target.ids, startID: target.id, selected: $dummy, markDirectly: true)
+            PhotoPagerView(model: model, ids: target.ids, startID: target.id, box: box)
         }
     }
 
@@ -178,7 +178,7 @@ struct YearDetailView: View {
 
     @State private var descending = false
     @State private var preview: PreviewTarget?
-    @State private var dummy: Set<String> = []
+    @StateObject private var box = SelectionBox(direct: true)
 
     private let gridColumns = [
         GridItem(.flexible(), spacing: 3),
@@ -260,7 +260,7 @@ struct YearDetailView: View {
             }
         }
         .fullScreenCover(item: $preview) { target in
-            PhotoPagerView(model: model, ids: target.ids, startID: target.id, selected: $dummy, markDirectly: true)
+            PhotoPagerView(model: model, ids: target.ids, startID: target.id, box: box)
         }
     }
 }
