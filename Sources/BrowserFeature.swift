@@ -258,7 +258,9 @@ struct GroupPickView: View {
 
     @State private var selected: Set<String> = []
     @State private var previewID: String?
-    @State private var initialized = false
+    @State private var hint: String?
+
+    private let limit = 200
 
     private var keepID: String? { group.keepID }
 
@@ -285,50 +287,18 @@ struct GroupPickView: View {
                                 .padding(.horizontal, 14)
                         }
                     }
-                    .padding(.bottom, 100)
+                    .padding(.bottom, 110)
                 }
             }
             .navigationTitle(group.kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("全選") {
-                        selected = Set(group.ids)
-                    }
-                    .font(.caption)
-                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("關閉") { dismiss() }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
-                    Text("點照片可放大查看，右下角圓圈勾選要刪的；確認後才進待刪清單")
-                        .font(.caption2)
-                        .foregroundStyle(Theme.sub)
-                        .multilineTextAlignment(.center)
-                    Button {
-                        model.markMany(Array(selected))
-                        dismiss()
-                    } label: {
-                        Text("加入待刪（\(selected.count) 張）")
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(selected.isEmpty ? Theme.card : Theme.accent)
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
-                    }
-                    .disabled(selected.isEmpty)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Theme.panel)
-            }
-        }
-        .onAppear {
-            if !initialized {
-                initialized = true
-                selected = suggestionSet()
+                bottomBar
             }
         }
         .fullScreenCover(isPresented: Binding(
@@ -348,33 +318,104 @@ struct GroupPickView: View {
                     .font(.headline)
                     .foregroundStyle(.white)
             }
-            Text("\(group.ids.count) 張 · \(byteText(model.bytes(of: group))) · 已選 \(selected.count) 張")
+            Text("\(group.ids.count) 張 · \(byteText(model.bytes(of: group))) · 已選 \(selected.count) 張（上限 \(limit)）")
                 .font(.caption)
                 .foregroundStyle(Theme.sub)
+            if let hint = hint {
+                Text(hint)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.suggest)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
     }
 
-    private func suggestionSet() -> Set<String> {
-        guard model.canSuggest(group) else { return [] }
-        if let keep = keepID {
-            return Set(group.ids.filter { $0 != keep })
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button("清空") {
+                    selected.removeAll()
+                    hint = nil
+                }
+                .buttonStyle(MinorButtonStyle())
+
+                Button("全選") {
+                    selectAll()
+                }
+                .buttonStyle(MinorButtonStyle())
+
+                Button("反轉") {
+                    invert()
+                }
+                .buttonStyle(MinorButtonStyle())
+
+                Spacer()
+
+                Button {
+                    model.markMany(Array(selected))
+                    dismiss()
+                } label: {
+                    Text("加入待刪（\(selected.count) 張）")
+                        .font(.callout.bold())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                        .background(selected.isEmpty ? Theme.card : Theme.accent)
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                }
+                .disabled(selected.isEmpty)
+            }
+
+            Text("預設全部不勾；點照片可放大查看，右下角圓圈勾選，一次最多 \(limit) 張")
+                .font(.caption2)
+                .foregroundStyle(Theme.sub)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        return Set(group.ids)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Theme.panel)
+    }
+
+    private func selectAll() {
+        let first = Array(group.ids.prefix(limit))
+        selected = Set(first)
+        if group.ids.count > limit {
+            hint = "一次最多 \(limit) 張，已勾選前 \(limit) 張"
+        } else {
+            hint = nil
+        }
+    }
+
+    private func invert() {
+        let complement = group.ids.filter { !selected.contains($0) }
+        if complement.count > limit {
+            selected = Set(complement.prefix(limit))
+            hint = "反轉後超過 \(limit) 張，已改為勾選前 \(limit) 張未選的"
+        } else {
+            selected = Set(complement)
+            hint = nil
+        }
     }
 
     private func toggle(_ id: String) {
         if selected.contains(id) {
             selected.remove(id)
+            hint = nil
         } else {
+            if selected.count >= limit {
+                hint = "一次最多 \(limit) 張，請先取消一些或分組處理"
+                return
+            }
             selected.insert(id)
+            hint = nil
         }
     }
 
     private func cell(_ id: String) -> some View {
         let isKeep = keepID == id
         let isOn = selected.contains(id)
+        let suggested = model.suggestedIDs.contains(id)
         return ZStack(alignment: .bottomTrailing) {
             Button {
                 previewID = id
@@ -384,8 +425,8 @@ struct GroupPickView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(isOn ? Theme.danger : (isKeep ? Theme.keep : Color.white.opacity(0.15)),
-                                    lineWidth: isOn || isKeep ? 2.5 : 1)
+                            .stroke(isOn ? Theme.danger : (isKeep ? Theme.keep : (suggested ? Theme.suggest.opacity(0.5) : Color.white.opacity(0.12))),
+                                    lineWidth: isOn ? 2.5 : 1.5)
                     )
             }
             .buttonStyle(.plain)
@@ -395,25 +436,44 @@ struct GroupPickView: View {
             } label: {
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 19))
-                    .foregroundStyle(isOn ? Theme.danger : Color.white.opacity(0.85))
+                    .foregroundStyle(isOn ? Theme.danger : Color.white.opacity(0.9))
                     .padding(3)
-                    .background(Color.black.opacity(0.4))
+                    .background(Color.black.opacity(0.45))
                     .clipShape(Circle())
             }
             .padding(3)
         }
         .overlay(alignment: .bottomLeading) {
             if isKeep {
-                Text("建議保留")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Theme.keep)
-                    .clipShape(Capsule())
-                    .padding(4)
+                badge("建議保留", Theme.keep)
+            } else if suggested {
+                badge("建議刪除", Theme.suggest)
             }
         }
+    }
+
+    private func badge(_ text: String, _ color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9))
+            .foregroundStyle(.black)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(color)
+            .clipShape(Capsule())
+            .padding(4)
+    }
+}
+
+struct MinorButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.caption.bold())
+            .foregroundStyle(Theme.sub)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Theme.card)
+            .clipShape(Capsule())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
