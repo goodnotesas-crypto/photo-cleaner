@@ -313,11 +313,12 @@ struct DirectMarkBar: View {
                     .font(.callout.bold())
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(Theme.accent)
-                    .foregroundStyle(.white)
+                    .background(count == 0 ? Theme.card : Theme.accent)
+                    .foregroundStyle(count == 0 ? Theme.sub : Color.white)
                     .clipShape(Capsule())
             }
             .buttonStyle(.plain)
+            .disabled(count == 0)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -327,13 +328,29 @@ struct DirectMarkBar: View {
 
 struct PhotoPagerView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var box: SelectionBox
+
     let ids: [String]
     let startID: String
-    @ObservedObject var box: SelectionBox
 
     @Environment(\.dismiss) var dismiss
 
-    @State private var index = 0
+    @State private var index: Int
+
+    init(model: AppModel, ids: [String], startID: String, box: SelectionBox) {
+        self.model = model
+        self.box = box
+        var list = ids
+        var start = 0
+        if let found = list.firstIndex(of: startID) {
+            start = found
+        } else {
+            list.insert(startID, at: 0)
+        }
+        self.ids = list
+        self.startID = startID
+        _index = State(initialValue: start)
+    }
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -422,11 +439,6 @@ struct PhotoPagerView: View {
                     }
                 }
         )
-        .onAppear {
-            if let start = ids.firstIndex(of: startID) {
-                index = start
-            }
-        }
         .onDisappear {
             if box.direct { model.persistMarks() }
         }
