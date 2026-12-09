@@ -24,6 +24,7 @@ struct FreeBrowseView: View {
     @State private var visibleCount = 300
     @State private var preview: PreviewTarget?
     @StateObject private var box = SelectionBox(direct: true)
+    @State private var showReview = false
 
     private let gridColumns = [
         GridItem(.flexible(), spacing: 3),
@@ -42,10 +43,28 @@ struct FreeBrowseView: View {
                     content
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if markedCount > 0 {
+                    DirectMarkBar(model: model, count: markedCount, scope: model.order) {
+                        showReview = true
+                    }
+                }
+            }
             .navigationTitle("自由瀏覽")
+            .sheet(isPresented: $showReview) {
+                NavigationStack {
+                    ReviewView(model: model)
+                }
+            }
         }
         .fullScreenCover(item: $preview) { target in
             PhotoPagerView(model: model, ids: target.ids, startID: target.id, box: box)
+        }
+    }
+
+    private var markedCount: Int {
+        model.order.reduce(0) { partial, id in
+            partial + ((model.items[id]?.mark == .marked) ? 1 : 0)
         }
     }
 
@@ -178,6 +197,7 @@ struct YearDetailView: View {
 
     @State private var descending = false
     @State private var preview: PreviewTarget?
+    @State private var showReview = false
     @StateObject private var box = SelectionBox(direct: true)
 
     private let gridColumns = [
@@ -193,6 +213,12 @@ struct YearDetailView: View {
 
     private var orderedIDs: [String] {
         descending ? yearIDs : Array(yearIDs.reversed())
+    }
+
+    private var markedCount: Int {
+        yearIDs.reduce(0) { partial, id in
+            partial + ((model.items[id]?.mark == .marked) ? 1 : 0)
+        }
     }
 
     private var sections: [MonthSection] {
@@ -245,6 +271,18 @@ struct YearDetailView: View {
                         }
                     }
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if markedCount > 0 {
+                DirectMarkBar(model: model, count: markedCount, scope: yearIDs) {
+                    showReview = true
+                }
+            }
+        }
+        .sheet(isPresented: $showReview) {
+            NavigationStack {
+                ReviewView(model: model)
             }
         }
         .navigationTitle(String(year))

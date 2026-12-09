@@ -230,8 +230,11 @@ final class SelectionBox: ObservableObject {
     @discardableResult
     func toggle(_ id: String, model: AppModel) -> String? {
         if direct {
-            let marked = model.items[id]?.mark == .marked ?? false
-            model.mark(id, marked ? MarkState.none : MarkState.marked)
+            if let item = model.items[id], item.mark == MarkState.marked {
+                model.mark(id, MarkState.none)
+            } else {
+                model.mark(id, MarkState.marked)
+            }
             objectWillChange.send()
             return nil
         }
@@ -267,6 +270,58 @@ final class SelectionBox: ObservableObject {
 
     func clear() {
         ids.removeAll()
+    }
+}
+
+struct DirectMarkBar: View {
+    @ObservedObject var model: AppModel
+    let count: Int
+    let scope: [String]
+    var onReview: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("已勾選 \(count) 張")
+                    .font(.callout.bold())
+                    .foregroundStyle(.white)
+                Text("預覽頁按勾選即加入待刪")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.sub)
+            }
+
+            Spacer()
+
+            Button {
+                model.clearMarks(in: scope)
+            } label: {
+                Text("清除")
+                    .font(.caption.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Theme.card)
+                    .foregroundStyle(Theme.sub)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                model.persistMarks()
+                onReview()
+            } label: {
+                Text("加入待刪（\(count) 張）")
+                    .font(.callout.bold())
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Theme.accent)
+                    .foregroundStyle(.white)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Theme.panel.opacity(0.98))
     }
 }
 
@@ -371,6 +426,9 @@ struct PhotoPagerView: View {
             if let start = ids.firstIndex(of: startID) {
                 index = start
             }
+        }
+        .onDisappear {
+            if box.direct { model.persistMarks() }
         }
     }
 

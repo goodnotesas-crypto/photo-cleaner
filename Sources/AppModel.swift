@@ -328,6 +328,17 @@ final class AppModel: ObservableObject {
         library.saveItems(items)
     }
 
+    func persistMarks() {
+        library.saveItems(items)
+    }
+
+    func clearMarks(in ids: [String]) {
+        for id in ids where items[id]?.mark == .marked {
+            mark(id, .none)
+        }
+        library.saveItems(items)
+    }
+
     func clearPending() {
         for id in pendingIDs {
             mark(id, .none)
