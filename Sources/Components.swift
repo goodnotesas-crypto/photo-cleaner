@@ -231,7 +231,7 @@ final class SelectionBox: ObservableObject {
     func toggle(_ id: String, model: AppModel) -> String? {
         if direct {
             let marked = model.items[id]?.mark == .marked ?? false
-            model.mark(id, marked ? .none : .marked)
+            model.mark(id, marked ? MarkState.none : MarkState.marked)
             objectWillChange.send()
             return nil
         }
