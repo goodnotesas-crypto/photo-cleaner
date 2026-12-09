@@ -335,10 +335,9 @@ final class AppModel: ObservableObject {
         library.saveItems(items)
     }
 
-    func deletePending(completion: @escaping (Int, String?) -> Void) {
-        let ids = pendingIDs
+    func deleteItems(_ ids: [String], completion: @escaping (Int, String?) -> Void) {
         guard !ids.isEmpty else {
-            completion(0, "沒有待刪項目")
+            completion(0, "沒有可刪除的項目")
             return
         }
         library.delete(ids: ids) { count, error in
@@ -354,6 +353,10 @@ final class AppModel: ObservableObject {
                 completion(count, error)
             }
         }
+    }
+
+    func deletePending(completion: @escaping (Int, String?) -> Void) {
+        deleteItems(pendingIDs, completion: completion)
     }
 
     // MARK: 归档

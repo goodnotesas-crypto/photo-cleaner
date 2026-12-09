@@ -417,11 +417,32 @@ struct GroupPickView: View {
     }
 }
 
+enum DeletePrompt: Identifiable {
+    case split(Int)
+    case next(batch: Int, remaining: Int)
+    case done(Int)
+    case stopped(String)
+
+    var id: String {
+        switch self {
+        case .split(let total): return "split-\(total)"
+        case .next(let batch, let remaining): return "next-\(batch)-\(remaining)"
+        case .done(let total): return "done-\(total)"
+        case .stopped(let text): return "stop-\(text)"
+        }
+    }
+}
+
 struct ReviewView: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) var dismiss
-    @State private var message: String?
-    @State private var working = false
+
+    @State private var prompt: DeletePrompt?
+    @State private var deleting = false
+    @State private var deletedTotal = 0
+    @State private var batchNo = 0
+
+    private let batchSize = 400
 
     private var pendingItems: [PhotoItem] {
         model.items.values.filter { $0.mark == .marked }.sorted { $0.creation > $1.creation }
@@ -437,7 +458,7 @@ struct ReviewView: View {
                         Text("待刪 \(pendingItems.count) 張 · 預計釋放 \(byteText(model.pendingBytes))")
                             .font(.headline)
                             .foregroundStyle(.white)
-                        Text("刪除後可在系統「最近刪除」還原 30 天")
+                        Text("刪除後可在系統「最近刪除」還原 30 天；一次最多刪 \(batchSize) 張，超過會分批。")
                             .font(.caption2)
                             .foregroundStyle(Theme.sub)
 
@@ -450,7 +471,7 @@ struct ReviewView: View {
                                 }
                             }
                             if pendingItems.count > 200 {
-                                Text("僅顯示前 200 張")
+                                Text("僅顯示前 200 張（刪除仍會處理全部）")
                                     .font(.caption2)
                                     .foregroundStyle(Theme.suggest)
                             }
@@ -470,34 +491,67 @@ struct ReviewView: View {
                 bottomBar
             }
         }
-        .alert("提示", isPresented: Binding(
-            get: { message != nil },
-            set: { if !$0 { message = nil } }
-        )) {
-            Button("知道了") { message = nil }
-        } message: {
-            Text(message ?? "")
+        .alert(item: $prompt) { item in
+            switch item {
+            case .split(let total):
+                let batches = (total + batchSize - 1) / batchSize
+                return Alert(
+                    title: Text("將分 \(batches) 批刪除"),
+                    message: Text("共 \(total) 張，每批最多 \(batchSize) 張。每批都會彈出一次系統確認，全部完成後才算結束。"),
+                    primaryButton: .destructive(Text("開始第 1 批")) {
+                        startBatch()
+                    },
+                    secondaryButton: .cancel(Text("取消"))
+                )
+            case .next(let batch, let remaining):
+                return Alert(
+                    title: Text("第 \(batch) 批完成"),
+                    message: Text("已刪 \(deletedTotal) 張，還剩 \(remaining) 張。要繼續下一批嗎？"),
+                    primaryButton: .default(Text("繼續")) {
+                        startBatch()
+                    },
+                    secondaryButton: .cancel(Text("稍後再刪"))
+                )
+            case .done(let total):
+                return Alert(
+                    title: Text("刪除完成"),
+                    message: Text("本次共刪除 \(total) 張，可在「最近刪除」還原 30 天。"),
+                    dismissButton: .default(Text("好"))
+                )
+            case .stopped(let text):
+                return Alert(
+                    title: Text("已停止"),
+                    message: Text(text),
+                    dismissButton: .default(Text("知道了"))
+                )
+            }
         }
     }
 
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Button("清空標記") {
-                    model.clearPending()
-                }
-                .font(.caption)
-                .foregroundStyle(Theme.sub)
-
-                Spacer()
-
-                if working {
+            if deleting {
+                HStack(spacing: 8) {
                     ProgressView().tint(Theme.danger)
-                } else {
+                    Text("正在刪除第 \(batchNo) 批 · 已刪 \(deletedTotal) 張")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                }
+                .padding(.vertical, 4)
+            } else {
+                HStack(spacing: 10) {
+                    Button("清空標記") {
+                        model.clearPending()
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Theme.sub)
+
+                    Spacer()
+
                     Button {
-                        confirmDelete()
+                        requestDelete()
                     } label: {
-                        Text("確認刪除 \(pendingItems.count) 張")
+                        Text(buttonTitle)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 11)
                             .background(pendingItems.isEmpty ? Theme.card : Theme.danger)
@@ -511,6 +565,51 @@ struct ReviewView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Theme.panel)
+    }
+
+    private var buttonTitle: String {
+        let count = pendingItems.count
+        if count > batchSize {
+            let batches = (count + batchSize - 1) / batchSize
+            return "分批刪除（\(count) 張 / \(batches) 批）"
+        }
+        return "確認刪除 \(count) 張"
+    }
+
+    private func requestDelete() {
+        let count = model.pendingCount
+        guard count > 0 else { return }
+        deletedTotal = 0
+        batchNo = 0
+        if count > batchSize {
+            prompt = .split(count)
+        } else {
+            startBatch()
+        }
+    }
+
+    private func startBatch() {
+        let ids = Array(model.pendingIDs.prefix(batchSize))
+        guard !ids.isEmpty else {
+            prompt = .done(deletedTotal)
+            return
+        }
+        deleting = true
+        batchNo += 1
+        model.deleteItems(ids) { count, error in
+            deleting = false
+            deletedTotal += count
+            if count == 0 {
+                let text = error ?? "這一批沒有刪除任何照片（可能在系統確認視窗按了取消）"
+                prompt = .stopped(text + "\n已刪 \(deletedTotal) 張，剩餘的仍保留在待刪清單。")
+                return
+            }
+            if model.pendingCount > 0 {
+                prompt = .next(batch: batchNo, remaining: model.pendingCount)
+            } else {
+                prompt = .done(deletedTotal)
+            }
+        }
     }
 
     private func cell(_ item: PhotoItem) -> some View {
@@ -530,18 +629,6 @@ struct ReviewView: View {
                     .font(.caption)
                     .foregroundStyle(Theme.danger)
                     .padding(4)
-            }
-        }
-    }
-
-    private func confirmDelete() {
-        working = true
-        model.deletePending { count, error in
-            working = false
-            if count > 0 {
-                message = "已刪除 \(count) 張，可在「最近刪除」還原 30 天"
-            } else {
-                message = error ?? "刪除失敗，請確認權限為「所有照片」"
             }
         }
     }
