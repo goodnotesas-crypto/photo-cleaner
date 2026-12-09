@@ -285,6 +285,11 @@ final class AppModel: ObservableObject {
         library.saveItems(items)
     }
 
+    func markMany(_ ids: [String]) {
+        for id in ids { mark(id, .marked) }
+        library.saveItems(items)
+    }
+
     func clearPending() {
         for id in pendingIDs {
             mark(id, .none)

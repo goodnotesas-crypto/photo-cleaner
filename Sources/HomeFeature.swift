@@ -5,14 +5,27 @@ enum HomeRoute: Identifiable {
     case stats
     case review
     case group(PhotoGroup)
+    case similar([PhotoGroup])
 
     var id: String {
         switch self {
         case .stats: return "stats"
         case .review: return "review"
         case .group(let g): return g.id
+        case .similar(let list):
+            return "similar-" + String(list.count) + (list.first?.id ?? "")
         }
     }
+}
+
+struct HomeRow: Identifiable {
+    var id: String
+    var kind: GroupKind
+    var count: Int
+    var bytes: Int
+    var suggest: Int
+    var group: PhotoGroup?
+    var clusters: [PhotoGroup]
 }
 
 struct HomeView: View {
@@ -30,11 +43,11 @@ struct HomeView: View {
                             scanningCard
                         }
 
-                        ForEach(sortedGroups) { group in
-                            groupCard(group)
+                        ForEach(rows) { row in
+                            rowCard(row)
                         }
 
-                        if !model.isScanning && sortedGroups.isEmpty {
+                        if !model.isScanning && rows.isEmpty {
                             EmptyHint(text: "還沒有分組結果，按右上角重新掃描")
                         }
                     }
@@ -83,12 +96,53 @@ struct HomeView: View {
                 ReviewView(model: model)
             case .group(let group):
                 GroupPickView(model: model, group: group)
+            case .similar(let list):
+                SimilarListView(model: model, clusters: list)
             }
         }
     }
 
     private var sortedGroups: [PhotoGroup] {
         model.groups.sorted { model.bytes(of: $0) > model.bytes(of: $1) }
+    }
+
+    private var rows: [HomeRow] {
+        var result: [HomeRow] = []
+        var clusters: [PhotoGroup] = []
+
+        for group in model.groups {
+            if group.kind == .similar {
+                clusters.append(group)
+                continue
+            }
+            result.append(HomeRow(
+                id: group.id,
+                kind: group.kind,
+                count: group.ids.count,
+                bytes: model.bytes(of: group),
+                suggest: group.suggestCount,
+                group: group,
+                clusters: []
+            ))
+        }
+
+        if !clusters.isEmpty {
+            let ids = clusters.flatMap { $0.ids }
+            result.append(HomeRow(
+                id: "similar-all",
+                kind: .similar,
+                count: ids.count,
+                bytes: clusters.reduce(0) { $0 + model.bytes(of: $1) },
+                suggest: clusters.reduce(0) { $0 + $1.suggestCount },
+                group: nil,
+                clusters: clusters.sorted { lhs, rhs in
+                    (model.items[lhs.ids.first ?? ""]?.creation ?? Date.distantPast) >
+                        (model.items[rhs.ids.first ?? ""]?.creation ?? Date.distantPast)
+                }
+            ))
+        }
+
+        return result.sorted { $0.bytes > $1.bytes }
     }
 
     private var scanningCard: some View {
@@ -110,12 +164,16 @@ struct HomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private func groupCard(_ group: PhotoGroup) -> some View {
+    private func rowCard(_ row: HomeRow) -> some View {
         Button {
-            route = .group(group)
+            if let group = row.group {
+                route = .group(group)
+            } else if !row.clusters.isEmpty {
+                route = .similar(row.clusters)
+            }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: group.kind.symbol)
+                Image(systemName: row.kind.symbol)
                     .font(.title3)
                     .foregroundStyle(Theme.accent)
                     .frame(width: 36, height: 36)
@@ -123,13 +181,15 @@ struct HomeView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(group.kind.title)
+                    Text(row.kind.title)
                         .font(.headline)
                         .foregroundStyle(.white)
-                    Text("\(group.ids.count) 張 · \(byteText(model.bytes(of: group)))")
+                    Text("\(row.count) 張 · \(byteText(row.bytes))")
                         .font(.caption)
                         .foregroundStyle(Theme.sub)
-                    Text(group.kind.note)
+                    Text(row.kind == .similar && !row.clusters.isEmpty
+                         ? "共 \(row.clusters.count) 組，點入查看日期與張數"
+                         : row.kind.note)
                         .font(.caption2)
                         .foregroundStyle(Theme.sub.opacity(0.8))
                         .lineLimit(1)
@@ -137,9 +197,9 @@ struct HomeView: View {
 
                 Spacer()
 
-                if group.suggestCount > 0 {
+                if row.suggest > 0 {
                     VStack(spacing: 1) {
-                        Text("\(group.suggestCount)")
+                        Text("\(row.suggest)")
                             .font(.title3.bold())
                             .foregroundStyle(Theme.suggest)
                         Text("建議清理")
@@ -157,6 +217,83 @@ struct HomeView: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+}
+
+struct SimilarListView: View {
+    @ObservedObject var model: AppModel
+    let clusters: [PhotoGroup]
+    @Environment(\.dismiss) var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(Array(clusters.enumerated()), id: \.element.id) { _, cluster in
+                            NavigationLink {
+                                GroupPickView(model: model, group: cluster)
+                            } label: {
+                                row(cluster)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("相似照片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("關閉") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func row(_ cluster: PhotoGroup) -> some View {
+        HStack(spacing: 12) {
+            if let first = cluster.ids.first {
+                AsyncPhoto(id: first, size: 160)
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                if let first = cluster.ids.first, let item = model.items[first] {
+                    Text(dateText(item.creation))
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                }
+                Text("\(cluster.ids.count) 張相似照片 · \(byteText(model.bytes(of: cluster)))")
+                    .font(.caption)
+                    .foregroundStyle(Theme.sub)
+            }
+
+            Spacer()
+
+            if cluster.suggestCount > 0 {
+                VStack(spacing: 1) {
+                    Text("\(cluster.suggestCount)")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(Theme.suggest)
+                    Text("建議刪除")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.suggest)
+                }
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(Theme.sub)
+        }
+        .padding(12)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

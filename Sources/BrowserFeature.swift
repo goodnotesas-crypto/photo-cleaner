@@ -84,7 +84,7 @@ struct BrowserView: View {
         Group {
             if let id = currentID {
                 ZStack {
-                    AsyncPhoto(id: id, size: 1600, fill: false)
+                    AsyncPhoto(id: id, size: 1600, fill: false, quality: .preview)
                         .scaleEffect(zoom)
                         .animation(.easeInOut(duration: 0.15), value: zoom)
 
@@ -256,6 +256,10 @@ struct GroupPickView: View {
     let group: PhotoGroup
     @Environment(\.dismiss) var dismiss
 
+    @State private var selected: Set<String> = []
+    @State private var previewID: String?
+    @State private var initialized = false
+
     private var keepID: String? { group.keepID }
 
     var body: some View {
@@ -265,11 +269,7 @@ struct GroupPickView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("\(group.ids.count) 張 · \(byteText(model.bytes(of: group)))")
-                            .font(.caption)
-                            .foregroundStyle(Theme.sub)
-                            .padding(.horizontal, 14)
-                            .padding(.top, 8)
+                        header
 
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) {
                             ForEach(Array(group.ids.prefix(400)), id: \.self) { id in
@@ -285,54 +285,124 @@ struct GroupPickView: View {
                                 .padding(.horizontal, 14)
                         }
                     }
-                    .padding(.bottom, 90)
+                    .padding(.bottom, 100)
                 }
             }
             .navigationTitle(group.kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("全選") {
+                        selected = Set(group.ids)
+                    }
+                    .font(.caption)
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("關閉") { dismiss() }
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
-                    Text("綠色＝建議保留，橙紅＝建議刪除。接受後才進入待刪清單")
+                    Text("點照片可放大查看，右下角圓圈勾選要刪的；確認後才進待刪清單")
                         .font(.caption2)
                         .foregroundStyle(Theme.sub)
-                    HStack(spacing: 10) {
-                        Button {
-                            model.accept(group: group)
-                            dismiss()
-                        } label: {
-                            Text(model.canSuggest(group) ? "接受建議（\(group.suggestCount) 張）" : "全部加入待刪")
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 13)
-                                .background(Theme.accent)
-                                .foregroundStyle(.white)
-                                .clipShape(Capsule())
-                        }
+                        .multilineTextAlignment(.center)
+                    Button {
+                        model.markMany(Array(selected))
+                        dismiss()
+                    } label: {
+                        Text("加入待刪（\(selected.count) 張）")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(selected.isEmpty ? Theme.card : Theme.accent)
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
                     }
+                    .disabled(selected.isEmpty)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(Theme.panel)
             }
         }
+        .onAppear {
+            if !initialized {
+                initialized = true
+                selected = suggestionSet()
+            }
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { previewID != nil },
+            set: { if !$0 { previewID = nil } }
+        )) {
+            if let id = previewID {
+                PhotoPreviewView(model: model, id: id, selected: $selected)
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let first = group.ids.first, let item = model.items[first] {
+                Text(dateText(item.creation))
+                    .font(.headline)
+                    .foregroundStyle(.white)
+            }
+            Text("\(group.ids.count) 張 · \(byteText(model.bytes(of: group))) · 已選 \(selected.count) 張")
+                .font(.caption)
+                .foregroundStyle(Theme.sub)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+    }
+
+    private func suggestionSet() -> Set<String> {
+        guard model.canSuggest(group) else { return [] }
+        if let keep = keepID {
+            return Set(group.ids.filter { $0 != keep })
+        }
+        return Set(group.ids)
+    }
+
+    private func toggle(_ id: String) {
+        if selected.contains(id) {
+            selected.remove(id)
+        } else {
+            selected.insert(id)
+        }
     }
 
     private func cell(_ id: String) -> some View {
         let isKeep = keepID == id
-        let isSuggest = model.canSuggest(group) && !isKeep
-        return ZStack(alignment: .bottomLeading) {
-            AsyncPhoto(id: id, size: 300)
-                .frame(width: 104, height: 104)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(isKeep ? Theme.keep : (isSuggest ? Theme.suggest : Color.clear), lineWidth: 2)
-                )
+        let isOn = selected.contains(id)
+        return ZStack(alignment: .bottomTrailing) {
+            Button {
+                previewID = id
+            } label: {
+                AsyncPhoto(id: id, size: 300)
+                    .frame(width: 104, height: 104)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(isOn ? Theme.danger : (isKeep ? Theme.keep : Color.white.opacity(0.15)),
+                                    lineWidth: isOn || isKeep ? 2.5 : 1)
+                    )
+            }
+            .buttonStyle(.plain)
 
+            Button {
+                toggle(id)
+            } label: {
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 19))
+                    .foregroundStyle(isOn ? Theme.danger : Color.white.opacity(0.85))
+                    .padding(3)
+                    .background(Color.black.opacity(0.4))
+                    .clipShape(Circle())
+            }
+            .padding(3)
+        }
+        .overlay(alignment: .bottomLeading) {
             if isKeep {
                 Text("建議保留")
                     .font(.system(size: 9))
@@ -340,15 +410,6 @@ struct GroupPickView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(Theme.keep)
-                    .clipShape(Capsule())
-                    .padding(4)
-            } else if isSuggest {
-                Text("建議刪除")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Theme.suggest)
                     .clipShape(Capsule())
                     .padding(4)
             }

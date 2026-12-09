@@ -58,6 +58,27 @@ final class Library {
         }
     }
 
+    func previewImage(for asset: PHAsset, completion: @escaping (UIImage?) -> Void) {
+        let bounds = UIScreen.main.bounds
+        let scale = UIScreen.main.scale
+        let target = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .exact
+        options.version = .current
+        options.isNetworkAccessAllowed = true
+
+        PHImageManager.default().requestImage(
+            for: asset,
+            targetSize: target,
+            contentMode: .aspectFit,
+            options: options
+        ) { image, _ in
+            completion(image)
+        }
+    }
+
     func syncImage(for asset: PHAsset, size: CGFloat) -> UIImage? {
         let options = PHImageRequestOptions()
         options.isSynchronous = true
