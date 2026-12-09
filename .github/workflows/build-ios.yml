@@ -1,4 +1,4 @@
-name: Build unsigned IPA
+﻿name: Build unsigned IPA
 
 on:
   push:
@@ -18,6 +18,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Echo sources
+        run: |
+          git rev-parse HEAD
+          git log -1 --oneline
+          git status --porcelain
+          wc -l Sources/*.swift
+          echo "--- grep MarkState ---"
+          grep -n "MarkState" -r Sources | head -30
+          echo "--- Components 225-245 ---"
+          awk 'NR>=225 && NR<=245 {printf "%d: %s\n", NR, $0}' Sources/Components.swift
+          echo "--- mark signature ---"
+          grep -n "func mark" -r Sources | head -10
+
       - name: Show toolchain
         run: |
           xcodebuild -version
@@ -31,10 +44,6 @@ jobs:
         run: |
           set -o pipefail
           xcodegen generate 2>&1 | tee generate.log
-
-      - name: Show generate errors
-        if: failure()
-        run: grep -n -i "error" generate.log | head -40 || echo "no matching lines"
 
       - name: Build unsigned app
         run: |
@@ -53,7 +62,7 @@ jobs:
 
       - name: Show build errors
         if: failure()
-        run: grep -n -i "error:" build.log | head -40 || echo "no matching lines"
+        run: grep -n -i "error:" build.log | head -60 || echo "no matching lines"
 
       - name: Package into IPA
         run: |
@@ -70,7 +79,6 @@ jobs:
           cd build
           zip -qry PhotoCleaner-unsigned.ipa Payload
           ls -lh PhotoCleaner-unsigned.ipa
-          unzip -l PhotoCleaner-unsigned.ipa | head -20
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
